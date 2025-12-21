@@ -2,14 +2,22 @@
 const path = require("path");
 require("dotenv").config();
 
-// Environment variable overrides
+/**
+ * ===============================
+ * Environment flags
+ * ===============================
+ */
 const config = {
   disableHotReload: process.env.DISABLE_HOT_RELOAD === "true",
   enableVisualEdits: process.env.REACT_APP_ENABLE_VISUAL_EDITS === "true",
   enableHealthCheck: process.env.ENABLE_HEALTH_CHECK === "true",
 };
 
-// Conditionally load visual editing modules only if enabled
+/**
+ * ===============================
+ * Optional modules (lazy loaded)
+ * ===============================
+ */
 let babelMetadataPlugin;
 let setupDevServer;
 
@@ -18,7 +26,6 @@ if (config.enableVisualEdits) {
   setupDevServer = require("./plugins/visual-edits/dev-server-setup");
 }
 
-// Conditionally load health check modules only if enabled
 let WebpackHealthPlugin;
 let setupHealthEndpoints;
 let healthPluginInstance;
@@ -29,41 +36,66 @@ if (config.enableHealthCheck) {
   healthPluginInstance = new WebpackHealthPlugin();
 }
 
-const webpackConfig = {
+/**
+ * ===============================
+ * CRACO CONFIG
+ * ===============================
+ */
+const cracoConfig = {
+  /**
+   * --------------------------------
+   * TailwindCSS (WAJIB)
+   * --------------------------------
+   */
+  style: {
+    postcss: {
+      plugins: [
+        require("tailwindcss"),
+        require("autoprefixer"),
+      ],
+    },
+  },
+
+  /**
+   * --------------------------------
+   * Webpack config
+   * --------------------------------
+   */
   webpack: {
     alias: {
-      '@': path.resolve(__dirname, 'src'),
+      "@": path.resolve(__dirname, "src"),
     },
+
     configure: (webpackConfig) => {
-
-      // Disable hot reload completely if environment variable is set
+      /**
+       * Disable HMR completely (optional)
+       */
       if (config.disableHotReload) {
-        // Remove hot reload related plugins
-        webpackConfig.plugins = webpackConfig.plugins.filter(plugin => {
-          return !(plugin.constructor.name === 'HotModuleReplacementPlugin');
-        });
+        webpackConfig.plugins = webpackConfig.plugins.filter(
+          (plugin) => plugin.constructor.name !== "HotModuleReplacementPlugin"
+        );
 
-        // Disable watch mode
         webpackConfig.watch = false;
         webpackConfig.watchOptions = {
-          ignored: /.*/, // Ignore all files
+          ignored: /.*/,
         };
       } else {
-        // Add ignored patterns to reduce watched directories
         webpackConfig.watchOptions = {
           ...webpackConfig.watchOptions,
           ignored: [
-            '**/node_modules/**',
-            '**/.git/**',
-            '**/build/**',
-            '**/dist/**',
-            '**/coverage/**',
-            '**/public/**',
+            "**/node_modules/**",
+            "**/.git/**",
+            "**/build/**",
+            "**/dist/**",
+            "**/coverage/**",
+            "**/public/**",
           ],
         };
       }
 
-      // Add health check plugin to webpack if enabled
+      /**
+       * Health check plugin
+       */
       if (config.enableHealthCheck && healthPluginInstance) {
         webpackConfig.plugins.push(healthPluginInstance);
       }
@@ -71,42 +103,54 @@ const webpackConfig = {
       return webpackConfig;
     },
   },
+
+  /**
+   * --------------------------------
+   * Babel plugins (optional)
+   * --------------------------------
+   */
+  babel: config.enableVisualEdits
+    ? {
+        plugins: [babelMetadataPlugin],
+      }
+    : undefined,
+
+  /**
+   * --------------------------------
+   * Dev server extensions
+   * --------------------------------
+   */
+  devServer:
+    config.enableVisualEdits || config.enableHealthCheck
+      ? (devServerConfig) => {
+          if (config.enableVisualEdits && setupDevServer) {
+            devServerConfig = setupDevServer(devServerConfig);
+          }
+
+          if (
+            config.enableHealthCheck &&
+            setupHealthEndpoints &&
+            healthPluginInstance
+          ) {
+            const originalSetupMiddlewares =
+              devServerConfig.setupMiddlewares;
+
+            devServerConfig.setupMiddlewares = (middlewares, devServer) => {
+              if (originalSetupMiddlewares) {
+                middlewares = originalSetupMiddlewares(
+                  middlewares,
+                  devServer
+                );
+              }
+
+              setupHealthEndpoints(devServer, healthPluginInstance);
+              return middlewares;
+            };
+          }
+
+          return devServerConfig;
+        }
+      : undefined,
 };
 
-// Only add babel plugin if visual editing is enabled
-if (config.enableVisualEdits) {
-  webpackConfig.babel = {
-    plugins: [babelMetadataPlugin],
-  };
-}
-
-// Setup dev server with visual edits and/or health check
-if (config.enableVisualEdits || config.enableHealthCheck) {
-  webpackConfig.devServer = (devServerConfig) => {
-    // Apply visual edits dev server setup if enabled
-    if (config.enableVisualEdits && setupDevServer) {
-      devServerConfig = setupDevServer(devServerConfig);
-    }
-
-    // Add health check endpoints if enabled
-    if (config.enableHealthCheck && setupHealthEndpoints && healthPluginInstance) {
-      const originalSetupMiddlewares = devServerConfig.setupMiddlewares;
-
-      devServerConfig.setupMiddlewares = (middlewares, devServer) => {
-        // Call original setup if exists
-        if (originalSetupMiddlewares) {
-          middlewares = originalSetupMiddlewares(middlewares, devServer);
-        }
-
-        // Setup health endpoints
-        setupHealthEndpoints(devServer, healthPluginInstance);
-
-        return middlewares;
-      };
-    }
-
-    return devServerConfig;
-  };
-}
-
-module.exports = webpackConfig;
+module.exports = cracoConfig;
